@@ -9,9 +9,9 @@ import mongoose from "mongoose";
 const connectDB = async () => {
     const uri = process.env.MONGO_URI;
 
-    // Warn and skip if no URI is provided (allows app to run without DB)
-    if (!uri) {
-        console.warn("⚠️  MONGO_URI not set — skipping database connection");
+    // Warn and skip if no URI is provided or still contains placeholder text
+    if (!uri || uri.includes('<username>') || uri.includes('<password>') || uri.includes('placeholder')) {
+        console.warn("⚠️  MONGO_URI not set or contains placeholder — skipping database connection (app will run without DB)");
         return;
     }
 
@@ -26,7 +26,8 @@ const connectDB = async () => {
         console.log(`✅ MongoDB connected: ${conn.connection.host}`);
     } catch (error) {
         console.error(`❌ MongoDB connection failed: ${error.message}`);
-        process.exit(1);
+        console.warn("⚠️  Continuing without DB — MONGO_URI may be invalid or MongoDB unreachable.");
+        // Do NOT exit — let the app stay alive so liveness/readiness probes can still work
     }
 };
 

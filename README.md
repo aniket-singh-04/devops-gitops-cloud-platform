@@ -183,16 +183,18 @@ allowed_ssh_cidr   = "0.0.0.0/0"                   # Or "YOUR_IP/32"
 dockerhub_username = "your-dockerhub-username"
 ```
 
-#### B. Configure Application & Database (Root `.env`)
+#### B. Configure Application & Database
+
+> **Note:** There is no longer a `.env.example` for local Docker Compose (Jenkins/SonarQube containers were removed). The app reads `MONGO_URI` directly from a Kubernetes Secret injected at deploy time (see Step 3 of the Run Guide below). For **local testing only**, you can export the variable:
+
 ```bash
-cp .env.example .env
+export PORT=4444
+export NODE_ENV=production
+export MONGO_URI="mongodb+srv://<username>:<password>@cluster0.abcde.mongodb.net/devops_prod?retryWrites=true&w=majority"
+node index.js
 ```
-Update:
-```env
-PORT=4444
-NODE_ENV=production
-MONGO_URI=mongodb+srv://<username>:<password>@cluster0.abcde.mongodb.net/devops_prod?retryWrites=true&w=majority
-```
+
+> The app starts and serves `/health` even without a valid `MONGO_URI` — it logs a warning and skips DB connection rather than crashing.
 
 ---
 
@@ -234,13 +236,41 @@ This executes [orchestrate.sh](file:///home/ashish/Original/Drive%20(B)/DevOps/0
 4. Deploys the **Prometheus**, **Grafana**, and **Alertmanager** observability stack.
 5. Installs **ArgoCD** (using Server-Side Apply) and applies GitOps project & application manifests.
 
-### Step 3: Accessing Dashboards & Portals
+### Step 3: Inject MongoDB Secret (Required to avoid CrashLoopBackOff)
+
+> **Important:** The default `secret.yaml` ships with an empty `MONGO_URI`. You must inject your real Atlas URI directly on the cluster. This prevents placeholder values from crashing the pods.
+
+```bash
+# Run this on the K3s master node (SSH in first if remote)
+kubectl create secret generic mongodb-secret \
+  -n devops-app \
+  --from-literal=MONGO_URI='mongodb+srv://user:pass@cluster0.mongodb.net/devops_db?retryWrites=true&w=majority' \
+  --dry-run=client -o yaml | k3s kubectl apply -f -
+
+# Restart the deployment to pick up the new secret
+k3s kubectl rollout restart deployment/devops-app -n devops-app
+k3s kubectl rollout status deployment/devops-app -n devops-app
+```
+
+> If you have no MongoDB yet, the app will still start — it skips the DB connection safely (no crash).
+
+### Step 4: Accessing Dashboards & Portals
 
 * **ArgoCD UI**:
   ```bash
-  ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> 'k3s kubectl port-forward svc/argocd-server -n argocd 443:443'
+  # On your LOCAL machine — creates an SSH tunnel to ArgoCD
+  ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> \
+    "k3s kubectl port-forward svc/argocd-server -n argocd 443:443"
   ```
-  Open `https://localhost:8080` (Username: `admin`, Password is displayed at the end of `make deploy`).
+  Open `https://localhost:8080` (Username: `admin`, Password shown at end of `make deploy`).
+
+* **Application (devops-app)**:
+  ```bash
+  # Port-forward the app service (note: service name is devops-app-svc)
+  ssh -i ~/.ssh/devops-key.pem -L 4444:localhost:4444 ubuntu@<MASTER_IP> \
+    "k3s kubectl port-forward svc/devops-app-svc -n devops-app 4444:80"
+  ```
+  Open `http://localhost:4444/health`
 
 * **Grafana & Prometheus**:
   ```bash
@@ -283,12 +313,15 @@ make rollback               # Safely destroy all AWS resources and cluster workl
 
 ## 🌐 Default Dashboard Access
 
-| Portal | Local URL | Default Credentials | Description |
-| :--- | :--- | :--- | :--- |
-| **ArgoCD** | `https://localhost:8080` *(via SSH tunnel)* | `admin` / *(auto-generated)* | GitOps synchronization and cluster state self-healing |
-| **Grafana** | `http://localhost:3000` *(via SSH tunnel)* | `admin` / `admin123` | Metrics visualization (Prometheus datasource pre-connected) |
-| **Prometheus** | `http://localhost:9090` *(via SSH tunnel)* | None | Real-time metric scraping and alerting evaluation |
-| **Alertmanager**| `http://localhost:9093` *(via SSH tunnel)* | None | Gmail SMTP notification routing on pod or node failure |
+> All URLs below require an active SSH port-forward from your local machine to the K3s cluster. Use the commands in Step 4 above.
+
+| Portal | Local URL | SSH Tunnel Command | Default Credentials | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **devops-app** | `http://localhost:4444` | `ssh -i ~/.ssh/devops-key.pem -L 4444:localhost:4444 ubuntu@<MASTER_IP> "k3s kubectl port-forward svc/devops-app-svc -n devops-app 4444:80"` | None | Service name: `devops-app-svc` |
+| **ArgoCD** | `https://localhost:8080` | `ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> "k3s kubectl port-forward svc/argocd-server -n argocd 443:443"` | `admin` / *(auto-generated at deploy)* | GitOps sync and self-healing |
+| **Grafana** | `http://localhost:3000` | `make monitoring-port-forward` | `admin` / `admin123` | Pre-connected Prometheus datasource |
+| **Prometheus** | `http://localhost:9090` | `make monitoring-port-forward` | None | Real-time metric scraping |
+| **Alertmanager** | `http://localhost:9093` | `make monitoring-port-forward` | None | Gmail SMTP alert routing |
 
 ---
 

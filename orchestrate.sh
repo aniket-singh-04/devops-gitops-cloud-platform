@@ -469,7 +469,7 @@ EOF
 
 # ── Fast Redeploy Flow ────────────────────────────────────────────────────────
 redeploy() {
-  log_phase "REDEPLOY" "One-Command Redeployment: Committing, Pushing & Triggering CI/CD"
+  log_phase "REDEPLOY" "One-Command Redeployment: Committing & Pushing to trigger GitOps CI/CD"
   load_state
 
   local commit_msg="${1:-chore(app): automated one-command redeployment}"
@@ -483,44 +483,47 @@ redeploy() {
     git push origin HEAD:main 2>/dev/null || log_warn "Remote git push skipped; triggering pipeline on current state."
   else
     log_info "Working directory clean; no new code commit needed."
+    log_info "Pushing to remote to trigger Jenkins SCM poll / webhook..."
+    git push origin HEAD:main 2>/dev/null || log_warn "Git push skipped."
   fi
 
-  # Trigger CI Job via API
-  log_info "Triggering Jenkins CI Job ('devops-ci-pipeline') via REST API..."
-  curl -s -X POST -u "${JENKINS_ADMIN_USER:-admin}:${JENKINS_ADMIN_PASSWORD:-admin123}" \
-    "http://localhost:8080/job/devops-ci-pipeline/build" >/dev/null 2>&1 || true
-
-  log_success "Redeploy triggered successfully!"
+  log_success "Redeploy triggered! Jenkins CI will pick up the push via SCM poll or webhook."
   log_info "Jenkins CI will run OWASP, SonarQube, Trivy, build & push image, and trigger ArgoCD sync."
+  log_info "Check Jenkins at: http://<JENKINS_HOST>:8080/job/devops-ci-pipeline/"
 }
 
 # ── Trigger CI ────────────────────────────────────────────────────────────────
 trigger_ci() {
   local commit_push="${1:-}"
-  log_phase "TRIGGER_CI" "Triggering Jenkins CI pipeline via API"
+  log_phase "TRIGGER_CI" "Triggering CI — pushing to Git (Jenkins SCM poll / webhook will fire)"
 
   if [ "${commit_push}" = "--push" ] || [ "${commit_push}" = "-p" ]; then
     log_info "Committing and pushing before triggering..."
     git add .
     git commit -m "chore: manual code push and CI trigger" || true
-    git push origin HEAD:main 2>/dev/null || true
   fi
 
-  curl -s -X POST -u "${JENKINS_ADMIN_USER:-admin}:${JENKINS_ADMIN_PASSWORD:-admin123}" \
-    "http://localhost:8080/job/devops-ci-pipeline/build" >/dev/null 2>&1 || true
-
-  log_success "CI Pipeline enqueued at http://localhost:8080/job/devops-ci-pipeline/"
+  git push origin HEAD:main 2>/dev/null || log_warn "Git push failed — ensure git remote is configured and credentials are set."
+  log_success "Git pushed. Jenkins CI will start via SCM poll or GitHub webhook."
+  log_info "Monitor at: http://<JENKINS_HOST>:8080/job/devops-ci-pipeline/"
 }
 
 # ── Trigger CD ────────────────────────────────────────────────────────────────
 trigger_cd() {
   local tag="${1:-latest}"
-  log_phase "TRIGGER_CD" "Triggering Jenkins CD pipeline with image tag '${tag}'"
+  log_phase "TRIGGER_CD" "Triggering CD — updating manifest image tag to '${tag}' and pushing"
 
-  curl -s -X POST -u "${JENKINS_ADMIN_USER:-admin}:${JENKINS_ADMIN_PASSWORD:-admin123}" \
-    "http://localhost:8080/job/devops-cd-pipeline/buildWithParameters?IMAGE_TAG=${tag}" >/dev/null 2>&1 || true
-
-  log_success "CD Pipeline enqueued at http://localhost:8080/job/devops-cd-pipeline/ for tag: ${tag}"
+  # Update the deployment manifest image tag directly (mirrors what Jenkinsfile.cd does)
+  local manifest="${K8S_DIR}/deployment.yaml"
+  if [ -f "${manifest}" ]; then
+    sed -i -E "s|image: .*/devops-app:.*|image: aniket04/devops-app:${tag}|" "${manifest}"
+    git add "${manifest}"
+    git commit -m "chore(gitops): manually update devops-app image to ${tag} [skip ci]" || true
+    git push origin HEAD:main 2>/dev/null || log_warn "Git push failed — ArgoCD will sync when remote is reachable."
+    log_success "Manifest updated to tag '${tag}'. ArgoCD will auto-sync the new image."
+  else
+    log_warn "Manifest ${manifest} not found. Skipping."
+  fi
 }
 
 # ── Manual Rollback Command ───────────────────────────────────────────────────

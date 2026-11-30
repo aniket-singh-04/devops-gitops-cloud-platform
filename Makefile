@@ -11,7 +11,7 @@ ANSIBLE_DIR    := devops_tools/ansible
 K8S_DIR        := devops_tools/k8s
 MONITORING_DIR := devops_tools/k8s/monitoring
 ARGOCD_DIR     := devops_tools/argocd
-JENKINS_DIR    := devops_tools/jenkins
+JENKINS_DIR    := devops_tools/jenkins  # Jenkins manifests/Jenkinsfiles directory (not a container)
 
 DOCKERHUB_USER ?= $(shell grep -E '^\s*dockerhub_username\s*=' $(TF_DIR)/terraform.tfvars 2>/dev/null | head -1 | sed -E 's/.*=\s*"([^"]+)".*/\1/' || echo "")
 IMAGE_BASE     ?= devops-app
@@ -53,10 +53,10 @@ deploy: ## Run full automated deployment with auto-rollback on error
 redeploy: ## One-command redeploy: commit, push, and trigger Jenkins CI/CD
 	@./orchestrate.sh redeploy "$(MSG)"
 
-trigger-ci: ## Manually trigger Jenkins CI pipeline via API (PUSH=true to push first)
+trigger-ci: ## Git push to trigger Jenkins CI via SCM poll/webhook (PUSH=true to commit first)
 	@if [ "$(PUSH)" = "true" ]; then ./orchestrate.sh trigger-ci --push; else ./orchestrate.sh trigger-ci; fi
 
-trigger-cd: ## Manually trigger Jenkins CD pipeline (e.g. make trigger-cd TAG=12)
+trigger-cd: ## Update k8s manifest image tag and push to Git (ArgoCD auto-syncs). Usage: make trigger-cd TAG=42
 	@./orchestrate.sh trigger-cd $(TAG)
 
 rollback: ## Smoothly teardown all cloud & cluster resources fault-free
