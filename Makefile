@@ -6,16 +6,19 @@
 
 DOC_COM        := docker compose
 OS             := $(shell uname -s)
-IMAGE_NAME     ?= devops-app
-IMAGE_TAG      ?= latest
-CONTAINER_NAME ?= express-app
-SERVICE        ?= app
 TF_DIR         := devops_tools/terraform
 ANSIBLE_DIR    := devops_tools/ansible
 K8S_DIR        := devops_tools/k8s
 MONITORING_DIR := devops_tools/k8s/monitoring
 ARGOCD_DIR     := devops_tools/argocd
 JENKINS_DIR    := devops_tools/jenkins
+
+DOCKERHUB_USER ?= $(shell grep -E '^\s*dockerhub_username\s*=' $(TF_DIR)/terraform.tfvars 2>/dev/null | head -1 | sed -E 's/.*=\s*"([^"]+)".*/\1/' || echo "")
+IMAGE_BASE     ?= devops-app
+IMAGE_NAME     ?= $(if $(DOCKERHUB_USER),$(DOCKERHUB_USER)/$(IMAGE_BASE),$(IMAGE_BASE))
+IMAGE_TAG      ?= latest
+CONTAINER_NAME ?= express-app
+SERVICE        ?= app
 
 .DEFAULT_GOAL  := help
 
@@ -175,7 +178,16 @@ argocd-status: ## View ArgoCD application sync and health status
 # ──────────────────────────────────────────────────────────────
 # 🚀 Image Build & Push (Docker & Buildah)
 # ──────────────────────────────────────────────────────────────
-push: ## Push the application Docker image to DockerHub
+push: ## Push application Docker image to DockerHub (e.g. make push DOCKERHUB_USER=<username>)
+	@if [ "$(IMAGE_NAME)" = "$(IMAGE_BASE)" ]; then \
+		echo "❌ ERROR: Cannot push to root DockerHub library."; \
+		echo "👉 Please specify your DockerHub username:"; \
+		echo "   make push DOCKERHUB_USER=<your-dockerhub-username>"; \
+		echo "   (or set dockerhub_username in devops_tools/terraform/terraform.tfvars)"; \
+		exit 1; \
+	fi
+	@docker tag $(IMAGE_BASE):$(IMAGE_TAG) $(IMAGE_NAME):$(IMAGE_TAG) 2>/dev/null || true
+	@docker tag $(IMAGE_BASE):latest $(IMAGE_NAME):latest 2>/dev/null || true
 	docker push $(IMAGE_NAME):$(IMAGE_TAG)
 	docker push $(IMAGE_NAME):latest
 
@@ -183,5 +195,12 @@ buildah-build: ## Build application image directly with Buildah
 	buildah --storage-driver=vfs build -t $(IMAGE_NAME):$(IMAGE_TAG) -t $(IMAGE_NAME):latest .
 
 buildah-push: ## Push application image directly with Buildah to DockerHub
+	@if [ "$(IMAGE_NAME)" = "$(IMAGE_BASE)" ]; then \
+		echo "❌ ERROR: Cannot push to root DockerHub library."; \
+		echo "👉 Please specify your DockerHub username:"; \
+		echo "   make buildah-push DOCKERHUB_USER=<your-dockerhub-username>"; \
+		echo "   (or set dockerhub_username in devops_tools/terraform/terraform.tfvars)"; \
+		exit 1; \
+	fi
 	buildah --storage-driver=vfs push $(IMAGE_NAME):$(IMAGE_TAG) docker://$(IMAGE_NAME):$(IMAGE_TAG)
 	buildah --storage-driver=vfs push $(IMAGE_NAME):latest docker://$(IMAGE_NAME):latest
