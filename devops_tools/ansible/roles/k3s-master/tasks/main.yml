@@ -79,6 +79,14 @@
     k3s_token: "{{ k3s_token_raw.content | b64decode | trim }}"
     k3s_master_ip: "{{ ansible_default_ipv4.address }}"
 
+- name: Ensure .kube directory exists
+  file:
+    path: /home/ubuntu/.kube
+    state: directory
+    owner: ubuntu
+    group: ubuntu
+    mode: '0755'
+
 - name: Copy kubeconfig to ubuntu user home
   copy:
     src: /etc/rancher/k3s/k3s.yaml
@@ -88,11 +96,3 @@
     group: ubuntu
     mode: '0600'
   notify: update kubeconfig server address
-
-- name: Ensure .kube directory exists
-  file:
-    path: /home/ubuntu/.kube
-    state: directory
-    owner: ubuntu
-    group: ubuntu
-    mode: '0755'
