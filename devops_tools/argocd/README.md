@@ -6,8 +6,8 @@
 # Create the argocd namespace
 kubectl create namespace argocd
 
-# Install ArgoCD using the official manifest
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+# Install ArgoCD using the official manifest (using server-side apply to avoid CRD size limit)
+kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 
 # Wait for all ArgoCD pods to be ready
 kubectl wait --for=condition=ready pod --all -n argocd --timeout=300s

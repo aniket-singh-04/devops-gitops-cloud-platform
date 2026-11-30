@@ -365,7 +365,7 @@ echo "Creating argocd namespace..."
 k3s kubectl create namespace argocd --dry-run=client -o yaml | k3s kubectl apply -f -
 
 echo "Installing ArgoCD core manifests..."
-k3s kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+k3s kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 
 echo "Waiting for ArgoCD controller to initialize..."
 k3s kubectl wait --for=condition=ready pod --all -n argocd --timeout=300s || true
