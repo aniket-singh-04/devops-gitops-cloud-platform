@@ -232,6 +232,18 @@ check_prerequisites() {
     return 1
   fi
 
+  # Validate Docker daemon accessibility
+  if command -v docker >/dev/null 2>&1; then
+    if ! docker info >/dev/null 2>&1; then
+      if command -v sudo >/dev/null 2>&1 && sudo -n docker info >/dev/null 2>&1; then
+        log_info "Docker is accessible via passwordless sudo."
+      else
+        log_warn "Current user cannot access Docker daemon without sudo."
+        log_info "To enable non-root access: sudo usermod -aG docker \$USER && newgrp docker"
+      fi
+    fi
+  fi
+
   if [ ! -f "${TF_DIR}/terraform.tfvars" ]; then
     log_error "Missing '${TF_DIR}/terraform.tfvars'!"
     log_info "Create it from template: cp ${TF_DIR}/terraform.tfvars.example ${TF_DIR}/terraform.tfvars"
@@ -435,17 +447,32 @@ EOF
   # ── STEP 6: Launch & Trigger Jenkins CI/CD Engine & SonarQube
   log_phase "JENKINS_SONAR_SETUP" "Starting local Jenkins Master, SonarQube, and Buildah Agent"
   if command -v docker >/dev/null 2>&1; then
-    docker network create ci-net 2>/dev/null || true
-    docker volume create jenkins_home 2>/dev/null || true
-    docker volume create trivy-cache 2>/dev/null || true
-    docker volume create sonarqube_data 2>/dev/null || true
-    docker volume create sonarqube_extensions 2>/dev/null || true
-    docker volume create sonarqube_logs 2>/dev/null || true
+    local docker_cmd="docker"
+    local compose_cmd="docker compose"
+
+    if ! docker info >/dev/null 2>&1; then
+      if command -v sudo >/dev/null 2>&1 && (sudo -n docker info >/dev/null 2>&1 || sudo docker info >/dev/null 2>&1); then
+        log_info "Docker requires elevated privileges; using sudo for docker..."
+        docker_cmd="sudo docker"
+        compose_cmd="sudo docker compose"
+      else
+        log_error "Permission denied connecting to Docker daemon (/var/run/docker.sock)."
+        log_info "To fix this, grant your user Docker access: sudo usermod -aG docker \$USER && newgrp docker"
+        return 1
+      fi
+    fi
+
+    $docker_cmd network create ci-net 2>/dev/null || true
+    $docker_cmd volume create jenkins_home 2>/dev/null || true
+    $docker_cmd volume create trivy-cache 2>/dev/null || true
+    $docker_cmd volume create sonarqube_data 2>/dev/null || true
+    $docker_cmd volume create sonarqube_extensions 2>/dev/null || true
+    $docker_cmd volume create sonarqube_logs 2>/dev/null || true
 
     log_info "Launching Jenkins Server, SonarQube & Buildah Agent via Docker Compose..."
     (
       cd "${JENKINS_DIR}"
-      docker compose up -d
+      $compose_cmd up -d
     )
     STATE_JENKINS_STARTED=true
     save_state

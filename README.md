@@ -147,6 +147,7 @@ Before running the deployment, ensure the following are installed and configured
 
 ### 1. CLI Tools
 * **Docker & Docker Compose v2+**: `sudo apt install -y docker.io docker-compose-v2`
+  * Add your user to the docker group: `sudo usermod -aG docker $USER && newgrp docker`
 * **Terraform v1.5+**: `sudo apt install -y terraform`
 * **Ansible v2.14+**: `sudo apt install -y ansible`
 * **Core Utilities**: `sudo apt install -y openssh-client jq curl`
