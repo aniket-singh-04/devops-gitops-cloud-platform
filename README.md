@@ -167,7 +167,7 @@ Create an RSA key pair in AWS EC2 named `devops-key` (or your choice). Save the 
 chmod 400 ~/.ssh/devops-key.pem
 ```
 
-### 4. Configuration Files (3 Files)
+### 4. Configuration Files (2 Files)
 
 #### A. Configure Terraform (`devops_tools/terraform/terraform.tfvars`)
 ```bash
@@ -196,6 +196,61 @@ MONGO_URI=mongodb+srv://<username>:<password>@cluster0.abcde.mongodb.net/devops_
 
 ---
 
+## 🚀 Step-by-Step Run Guide
+
+### Step 1: Build & Push the Application Image
+
+Before triggering the deployment, build and push your microservice image to DockerHub.
+
+**Using Buildah (Daemonless & Rootless):**
+```bash
+# 1. Login to DockerHub
+buildah login -u <your-dockerhub-username> docker.io
+
+# 2. Build the image
+make buildah-build
+
+# 3. Push to DockerHub
+make buildah-push
+```
+
+*Alternatively, using standard Docker:*
+```bash
+docker login
+make build
+make push
+```
+
+### Step 2: One-Command Deployment
+
+Run the complete deployment workflow:
+```bash
+make deploy
+```
+This executes [orchestrate.sh](file:///home/ashish/Original/Drive%20(B)/DevOps/04_Docker/deployment/codes/orchestrate.sh) and automatically:
+1. Provisions AWS VPC, Subnets, and EC2 instances via **Terraform**.
+2. Dynamically generates the **Ansible** inventory and waits for SSH availability.
+3. Hardens nodes and installs **K3s Kubernetes** cluster (Master & Worker).
+4. Deploys the **Prometheus**, **Grafana**, and **Alertmanager** observability stack.
+5. Installs **ArgoCD** (using Server-Side Apply) and applies GitOps project & application manifests.
+
+### Step 3: Accessing Dashboards & Portals
+
+* **ArgoCD UI**:
+  ```bash
+  ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> 'k3s kubectl port-forward svc/argocd-server -n argocd 443:443'
+  ```
+  Open `https://localhost:8080` (Username: `admin`, Password is displayed at the end of `make deploy`).
+
+* **Grafana & Prometheus**:
+  ```bash
+  make monitoring-port-forward
+  ```
+  * **Grafana**: `http://localhost:3000` (Login: `admin` / `admin123`)
+  * **Prometheus**: `http://localhost:9090`
+
+---
+
 ## ⚡ Unified CLI Commands (Makefile & Orchestrator)
 
 All operations are automated through the root [Makefile](file:///home/ashish/Original/Drive%20(B)/DevOps/04_Docker/deployment/codes/Makefile) and [orchestrate.sh](file:///home/ashish/Original/Drive%20(B)/DevOps/04_Docker/deployment/codes/orchestrate.sh):
@@ -203,33 +258,26 @@ All operations are automated through the root [Makefile](file:///home/ashish/Ori
 ```bash
 # ───────────────── 🚀 Full Deploy & Redeploy ─────────────────
 make deploy                 # Full end-to-end deployment with automated rollback on error
-make redeploy               # Fast redeploy: commits changes, pushes to Git, and triggers CI/CD
+make redeploy               # Fast redeploy: commits changes, pushes to Git, and triggers GitOps sync
 make redeploy MSG="new fix" # Redeploy with custom git commit message
 
-# ───────────────── 🔄 Manual Pipeline Triggers ─────────────────
-make trigger-ci             # Trigger Jenkins CI pipeline via REST API
-make trigger-ci PUSH=true   # Commit & push local changes first, then trigger CI
-make trigger-cd TAG=12      # Trigger Jenkins CD pipeline for a specific Docker image tag
+# ───────────────── 🐳 Build & Push Images ─────────────────────
+make buildah-build          # Build application image with Buildah
+make buildah-push           # Push application image with Buildah
+make build                  # Build image with Docker
+make push                   # Push image with Docker
 
 # ───────────────── 🔍 Status & Validation ─────────────────────
-make deploy-status          # Inspect live status of cloud nodes, containers, and pipelines
+make deploy-status          # Inspect live status of cloud nodes and workloads
 make deploy-plan            # Run preflight validation and display Terraform execution plan
+make k8s-status             # Inspect running pods, services, ingress, and HPA
 
 # ───────────────── 📊 Observability & Port Forwarding ─────────
 make monitoring-port-forward# Forwards Grafana (3000) and Prometheus (9090) to localhost
 
 # ───────────────── 🔄 Smooth Teardown & Rollback ──────────────
-make rollback               # Safely destroy all AWS resources, cluster workloads, and containers
+make rollback               # Safely destroy all AWS resources and cluster workloads
 ```
-
----
-
-## 🔁 GitOps Infinite Loop Prevention
-
-When Jenkins CD commits updated manifests back to GitHub, the pipeline eliminates circular trigger loops through:
-1. **`[skip ci]` Directive**: The CD commit message includes `[skip ci]`. GitHub and Jenkins SCM polling automatically ignore this commit.
-2. **`git diff --staged --quiet` Guard**: If the deployment manifest already contains the target tag, no commit is generated.
-3. **Dedicated Bot Identity**: Commits are authored by `Jenkins CD Bot <jenkins-cd@devops.internal>`.
 
 ---
 
@@ -237,8 +285,6 @@ When Jenkins CD commits updated manifests back to GitHub, the pipeline eliminate
 
 | Portal | Local URL | Default Credentials | Description |
 | :--- | :--- | :--- | :--- |
-| **Jenkins CI/CD** | `http://localhost:8080` | `admin` / `admin123` | JCasC auto-configured pipelines (`devops-ci-pipeline`, `devops-cd-pipeline`) |
-| **SonarQube** | `http://localhost:9000` | `admin` / `admin` | Code quality, vulnerability inspection, and SAST rules |
 | **ArgoCD** | `https://localhost:8080` *(via SSH tunnel)* | `admin` / *(auto-generated)* | GitOps synchronization and cluster state self-healing |
 | **Grafana** | `http://localhost:3000` *(via SSH tunnel)* | `admin` / `admin123` | Metrics visualization (Prometheus datasource pre-connected) |
 | **Prometheus** | `http://localhost:9090` *(via SSH tunnel)* | None | Real-time metric scraping and alerting evaluation |
