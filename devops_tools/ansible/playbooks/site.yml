@@ -38,7 +38,13 @@
         dest: /home/ubuntu/monitoring/
         mode: '0644'
 
-    - name: Apply monitoring namespace and stack
+    - name: Apply monitoring namespace
+      ansible.builtin.command:
+        cmd: k3s kubectl apply -f /home/ubuntu/monitoring/namespace.yaml
+      register: monitoring_ns_apply
+      changed_when: "'created' in monitoring_ns_apply.stdout or 'configured' in monitoring_ns_apply.stdout"
+
+    - name: Apply monitoring stack
       ansible.builtin.command:
         cmd: k3s kubectl apply -f /home/ubuntu/monitoring/
       register: monitoring_apply
