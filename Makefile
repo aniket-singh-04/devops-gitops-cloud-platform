@@ -21,12 +21,12 @@ JENKINS_DIR    := devops_tools/jenkins
 
 .PHONY: help deploy redeploy trigger-ci trigger-cd rollback deploy-status deploy-plan \
 	build up up-build down restart logs ps status clean shell exec test-api health scan \
+	push buildah-build buildah-push \
 	tf-init tf-plan tf-apply tf-output tf-destroy \
 	ansible-ping ansible-deploy \
 	k8s-apply k8s-status k8s-delete \
 	monitoring-apply monitoring-status monitoring-port-forward \
-	argocd-apply argocd-status \
-	jenkins-up jenkins-down jenkins-logs sonar-logs sonar-scan
+	argocd-apply argocd-status
 
 # ──────────────────────────────────────────────────────────────
 # 📖 Help & Usage
@@ -173,19 +173,15 @@ argocd-status: ## View ArgoCD application sync and health status
 	kubectl get applications -n argocd
 
 # ──────────────────────────────────────────────────────────────
-# 🚀 Jenkins CI/CD & SonarQube
+# 🚀 Image Build & Push (Docker & Buildah)
 # ──────────────────────────────────────────────────────────────
-jenkins-up: ## Start local Jenkins server, SonarQube, and Buildah agent
-	cd $(JENKINS_DIR) && docker compose up -d
+push: ## Push the application Docker image to DockerHub
+	docker push $(IMAGE_NAME):$(IMAGE_TAG)
+	docker push $(IMAGE_NAME):latest
 
-jenkins-down: ## Stop Jenkins and SonarQube services
-	cd $(JENKINS_DIR) && docker compose down
+buildah-build: ## Build application image directly with Buildah
+	buildah --storage-driver=vfs build -t $(IMAGE_NAME):$(IMAGE_TAG) -t $(IMAGE_NAME):latest .
 
-jenkins-logs: ## View Jenkins container logs
-	cd $(JENKINS_DIR) && docker compose logs -f jenkins
-
-sonar-logs: ## View SonarQube container logs
-	cd $(JENKINS_DIR) && docker compose logs -f sonarqube
-
-sonar-scan: ## Run local SonarQube static code scanner
-	npx --yes sonarqube-scanner
+buildah-push: ## Push application image directly with Buildah to DockerHub
+	buildah --storage-driver=vfs push $(IMAGE_NAME):$(IMAGE_TAG) docker://$(IMAGE_NAME):$(IMAGE_TAG)
+	buildah --storage-driver=vfs push $(IMAGE_NAME):latest docker://$(IMAGE_NAME):latest

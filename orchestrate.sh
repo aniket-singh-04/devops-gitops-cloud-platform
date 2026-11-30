@@ -41,7 +41,6 @@ TF_DIR="${SCRIPT_DIR}/devops_tools/terraform"
 ANSIBLE_DIR="${SCRIPT_DIR}/devops_tools/ansible"
 K8S_DIR="${SCRIPT_DIR}/devops_tools/k8s"
 ARGOCD_DIR="${SCRIPT_DIR}/devops_tools/argocd"
-JENKINS_DIR="${SCRIPT_DIR}/devops_tools/jenkins"
 STATE_FILE="${SCRIPT_DIR}/.deploy_state"
 
 # State tracking variables
@@ -52,7 +51,6 @@ STATE_ANSIBLE_DEPLOYED=false
 STATE_K8S_APPLIED=false
 STATE_ARGOCD_APPLIED=false
 STATE_MONITORING_APPLIED=false
-STATE_JENKINS_STARTED=false
 ROLLING_BACK=false
 
 # ── Logging Functions ─────────────────────────────────────────────────────────
@@ -90,7 +88,6 @@ STATE_ANSIBLE_DEPLOYED=${STATE_ANSIBLE_DEPLOYED}
 STATE_K8S_APPLIED=${STATE_K8S_APPLIED}
 STATE_ARGOCD_APPLIED=${STATE_ARGOCD_APPLIED}
 STATE_MONITORING_APPLIED=${STATE_MONITORING_APPLIED}
-STATE_JENKINS_STARTED=${STATE_JENKINS_STARTED}
 MASTER_IP="${MASTER_IP:-}"
 WORKER_IP="${WORKER_IP:-}"
 SSH_KEY_FILE="${SSH_KEY_FILE:-}"
@@ -146,20 +143,10 @@ perform_rollback() {
 
   load_state
 
-  # Step 1: Teardown Jenkins CI & SonarQube services if running
-  if [ "${STATE_JENKINS_STARTED}" = true ] || [ "$mode" = "manual" ]; then
-    log_info "[Rollback 1/6] Stopping local Jenkins CI/CD and SonarQube services..."
-    if command -v docker >/dev/null 2>&1 && [ -d "${JENKINS_DIR}" ]; then
-      (cd "${JENKINS_DIR}" && docker compose down) 2>/dev/null || true
-    fi
-    STATE_JENKINS_STARTED=false
-    save_state
-  fi
-
-  # Step 2: Teardown ArgoCD Application and Project if applied
+  # Step 1: Teardown ArgoCD Application and Project if applied
   if [ "${STATE_ARGOCD_APPLIED}" = true ] || [ "$mode" = "manual" ]; then
     if [ -n "${MASTER_IP:-}" ] && [ -n "${SSH_KEY_FILE:-}" ] && [ -f "${SSH_KEY_FILE}" ]; then
-      log_info "[Rollback 2/6] Removing ArgoCD GitOps resources from cluster..."
+      log_info "[Rollback 1/5] Removing ArgoCD GitOps resources from cluster..."
       ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
         "k3s kubectl delete -f - --ignore-not-found=true" << 'EOF' 2>/dev/null || true
 $(cat "${ARGOCD_DIR}/application.yaml" 2>/dev/null || true)
@@ -173,10 +160,10 @@ EOF
     save_state
   fi
 
-  # Step 3: Delete Observability Stack (monitoring namespace)
+  # Step 2: Delete Observability Stack (monitoring namespace)
   if [ "${STATE_MONITORING_APPLIED}" = true ] || [ "$mode" = "manual" ]; then
     if [ -n "${MASTER_IP:-}" ] && [ -n "${SSH_KEY_FILE:-}" ] && [ -f "${SSH_KEY_FILE}" ]; then
-      log_info "[Rollback 3/6] Deleting Prometheus, Grafana, and Alertmanager monitoring resources..."
+      log_info "[Rollback 2/5] Deleting Prometheus, Grafana, and Alertmanager monitoring resources..."
       ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
         "k3s kubectl delete namespace monitoring --ignore-not-found=true --timeout=30s" 2>/dev/null || true
     fi
@@ -184,10 +171,10 @@ EOF
     save_state
   fi
 
-  # Step 4: Delete Kubernetes workloads and application namespace
+  # Step 3: Delete Kubernetes workloads and application namespace
   if [ "${STATE_K8S_APPLIED}" = true ] || [ "$mode" = "manual" ]; then
     if [ -n "${MASTER_IP:-}" ] && [ -n "${SSH_KEY_FILE:-}" ] && [ -f "${SSH_KEY_FILE}" ]; then
-      log_info "[Rollback 4/6] Deleting application workloads & devops-app namespace..."
+      log_info "[Rollback 3/5] Deleting application workloads & devops-app namespace..."
       ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
         "k3s kubectl delete namespace devops-app --ignore-not-found=true --timeout=30s" 2>/dev/null || true
     fi
@@ -195,9 +182,9 @@ EOF
     save_state
   fi
 
-  # Step 5: Destroy Terraform Infrastructure
+  # Step 4: Destroy Terraform Infrastructure
   if [ "${STATE_TF_APPLIED}" = true ] || [ -f "${TF_DIR}/terraform.tfstate" ]; then
-    log_info "[Rollback 5/6] Destroying AWS cloud infrastructure via Terraform..."
+    log_info "[Rollback 4/5] Destroying AWS cloud infrastructure via Terraform..."
     if command -v terraform >/dev/null 2>&1 && [ -d "${TF_DIR}" ]; then
       (cd "${TF_DIR}" && terraform destroy -auto-approve) || log_warn "Terraform destroy encountered a non-fatal warning."
     else
@@ -207,8 +194,8 @@ EOF
     save_state
   fi
 
-  # Step 6: Clean up generated inventory and state
-  log_info "[Rollback 6/6] Cleaning up generated files and state..."
+  # Step 5: Clean up generated inventory and state
+  log_info "[Rollback 5/5] Cleaning up generated files and state..."
   rm -f "${ANSIBLE_DIR}/inventory/hosts.ini"
   cleanup_state
 
@@ -444,65 +431,7 @@ EOF
   STATE_ARGOCD_APPLIED=true
   save_state
 
-  # ── STEP 6: Launch & Trigger Jenkins CI/CD Engine & SonarQube
-  log_phase "JENKINS_SONAR_SETUP" "Starting local Jenkins Master, SonarQube, and Buildah Agent"
-  if command -v docker >/dev/null 2>&1; then
-    local docker_cmd="docker"
-    local compose_cmd="docker compose"
-
-    if ! docker info >/dev/null 2>&1; then
-      if command -v sudo >/dev/null 2>&1 && (sudo -n docker info >/dev/null 2>&1 || sudo docker info >/dev/null 2>&1); then
-        log_info "Docker requires elevated privileges; using sudo for docker..."
-        docker_cmd="sudo docker"
-        compose_cmd="sudo docker compose"
-      else
-        log_error "Permission denied connecting to Docker daemon (/var/run/docker.sock)."
-        log_info "To fix this, grant your user Docker access: sudo usermod -aG docker \$USER && newgrp docker"
-        return 1
-      fi
-    fi
-
-    $docker_cmd network create ci-net 2>/dev/null || true
-    $docker_cmd volume create jenkins_home 2>/dev/null || true
-    $docker_cmd volume create trivy-cache 2>/dev/null || true
-    $docker_cmd volume create sonarqube_data 2>/dev/null || true
-    $docker_cmd volume create sonarqube_extensions 2>/dev/null || true
-    $docker_cmd volume create sonarqube_logs 2>/dev/null || true
-
-    log_info "Launching Jenkins Server, SonarQube & Buildah Agent via Docker Compose..."
-    (
-      cd "${JENKINS_DIR}"
-      $compose_cmd up -d
-    )
-    STATE_JENKINS_STARTED=true
-    save_state
-
-    # Wait for Jenkins port 8080 to become responsive
-    log_info "Waiting for Jenkins HTTP service (http://localhost:8080) to be responsive..."
-    local j_attempt=1
-    local j_max=25
-    while ! curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ 2>/dev/null | grep -qE "200|403|302"; do
-      if [ "${j_attempt}" -ge "${j_max}" ]; then
-        log_warn "Jenkins server is completing initialization in background."
-        break
-      fi
-      echo -n "."
-      sleep 3
-      j_attempt=$((j_attempt + 1))
-    done
-    echo ""
-    log_success "Jenkins CI/CD Engine is up and running at http://localhost:8080!"
-
-    # Trigger initial build automatically via API
-    log_info "Triggering initial automated build for 'devops-ci-pipeline' via API..."
-    sleep 5
-    curl -s -X POST -u "${JENKINS_ADMIN_USER:-admin}:${JENKINS_ADMIN_PASSWORD:-admin123}" "http://localhost:8080/job/devops-ci-pipeline/build" >/dev/null 2>&1 || true
-    log_success "Pipeline build triggered automatically! (Zero UI setup needed)"
-  else
-    log_warn "Docker not detected; skipping local Jenkins CI/CD container startup."
-  fi
-
-  # ── STEP 7: Validation & Health Check
+  # ── STEP 6: Validation & Health Check
   log_phase "VERIFICATION" "Verifying application status, cluster health, and dashboards"
 
   ARGOCD_PASSWORD=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
@@ -519,12 +448,9 @@ EOF
   echo -e "  • ${CYAN}SSH Master:${NC}         ssh -i ${SSH_KEY_FILE} ubuntu@${MASTER_IP}"
   echo -e "  • ${CYAN}SSH Worker:${NC}         ssh -i ${SSH_KEY_FILE} ubuntu@${WORKER_IP}"
   echo ""
-  echo -e "${BOLD}GitOps & CI/CD Portals:${NC}"
+  echo -e "${BOLD}GitOps Portals:${NC}"
   echo -e "  • ${CYAN}ArgoCD Dashboard:${NC}   https://localhost:8080 (Forward cmd: ssh -i ${SSH_KEY_FILE} -L 8080:localhost:443 ubuntu@${MASTER_IP} 'k3s kubectl port-forward svc/argocd-server -n argocd 443:443')"
   echo -e "    Username: admin | Password: ${YELLOW}${ARGOCD_PASSWORD}${NC}"
-  echo -e "  • ${CYAN}Jenkins CI/CD:${NC}      http://localhost:8080 (Credentials: admin / admin123)"
-  echo -e "    Jobs: devops-ci-pipeline ➜ devops-cd-pipeline"
-  echo -e "  • ${CYAN}SonarQube Server:${NC}   http://localhost:9000 (Default: admin / admin)"
   echo ""
   echo -e "${BOLD}Observability & Alerting Stack:${NC}"
   echo -e "  • ${CYAN}Prometheus (9090):${NC}  ssh -i ${SSH_KEY_FILE} -L 9090:localhost:9090 ubuntu@${MASTER_IP} 'k3s kubectl port-forward svc/prometheus -n monitoring 9090:9090'"
@@ -534,8 +460,6 @@ EOF
   echo ""
   echo -e "${BOLD}Commands for Lifecycle Management:${NC}"
   echo -e "  • Redeploy with Code Push:  ${YELLOW}make redeploy${NC} or ${YELLOW}./orchestrate.sh redeploy${NC}"
-  echo -e "  • Manual CI Trigger:        ${YELLOW}make trigger-ci${NC} or ${YELLOW}./orchestrate.sh trigger-ci${NC}"
-  echo -e "  • Manual CD Trigger:        ${YELLOW}make trigger-cd TAG=123${NC} or ${YELLOW}./orchestrate.sh trigger-cd 123${NC}"
   echo -e "  • Smooth Teardown/Rollback: ${YELLOW}make rollback${NC} or ${YELLOW}./orchestrate.sh rollback${NC}"
   echo ""
 
@@ -641,17 +565,10 @@ show_status() {
     echo -e "  • K8s Workloads Applied:   ${STATE_K8S_APPLIED}"
     echo -e "  • Observability Applied:   ${STATE_MONITORING_APPLIED}"
     echo -e "  • ArgoCD Configured:       ${STATE_ARGOCD_APPLIED}"
-    echo -e "  • Jenkins & Sonar Started: ${STATE_JENKINS_STARTED}"
     echo -e "  • Master Node IP:          ${MASTER_IP:-N/A}"
     echo -e "  • Worker Node IP:          ${WORKER_IP:-N/A}"
   else
     echo -e "  • No active deployment state found (.deploy_state is empty or removed)."
-  fi
-
-  if command -v docker >/dev/null 2>&1; then
-    echo ""
-    log_info "Local Docker Services (Jenkins, SonarQube, Buildah):"
-    docker ps --filter "name=jenkins" --filter "name=sonarqube" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" 2>/dev/null || true
   fi
 
   if [ -d "${TF_DIR}" ] && [ -f "${TF_DIR}/terraform.tfstate" ]; then

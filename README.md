@@ -183,23 +183,7 @@ allowed_ssh_cidr   = "0.0.0.0/0"                   # Or "YOUR_IP/32"
 dockerhub_username = "your-dockerhub-username"
 ```
 
-#### B. Configure Jenkins & SonarQube (`devops_tools/jenkins/.env`)
-```bash
-cp devops_tools/jenkins/.env.example devops_tools/jenkins/.env
-```
-Update:
-```env
-JENKINS_IMAGE=jenkins-img:lts
-JENKINS_SECRET=your-jenkins-agent-secret-here
-JENKINS_ADMIN_USER=admin
-JENKINS_ADMIN_PASSWORD=admin123
-DOCKERHUB_USERNAME=your-dockerhub-username
-DOCKERHUB_PASSWORD=your-dockerhub-token
-SONARQUBE_URL=http://sonarqube:9000
-SONAR_TOKEN=your-sonarqube-token-here
-```
-
-#### C. Configure Application & Database (Root `.env`)
+#### B. Configure Application & Database (Root `.env`)
 ```bash
 cp .env.example .env
 ```
@@ -233,8 +217,6 @@ make deploy-plan            # Run preflight validation and display Terraform exe
 
 # ───────────────── 📊 Observability & Port Forwarding ─────────
 make monitoring-port-forward# Forwards Grafana (3000) and Prometheus (9090) to localhost
-make sonar-logs             # Tail live logs for SonarQube container
-make jenkins-logs           # Tail live logs for Jenkins container
 
 # ───────────────── 🔄 Smooth Teardown & Rollback ──────────────
 make rollback               # Safely destroy all AWS resources, cluster workloads, and containers
