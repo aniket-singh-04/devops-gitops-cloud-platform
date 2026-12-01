@@ -22,7 +22,7 @@ pipeline {
 
     triggers {
         // Automatically check GitHub every 2 minutes & on Webhook push
-        pollSCM('H/2 * * * *')
+        // pollSCM('H/2 * * * *')
         githubPush()
     }
 
@@ -30,7 +30,6 @@ pipeline {
         DOCKERHUB_CREDS = credentials('dockerhub-credentials')
         DOCKERHUB_USER  = "${DOCKERHUB_CREDS_USR}"
         IMAGE_NAME      = "${DOCKERHUB_CREDS_USR}/devops-app"
-        IMAGE_TAG       = "${BUILD_NUMBER}"
         SONAR_HOST_URL  = "${env.SONARQUBE_URL ?: 'http://localhost:9000'}"
     }
 
@@ -39,10 +38,15 @@ pipeline {
         stage('Checkout SCM') {
             steps {
                 checkout scm
+                script {
+                    def shortSha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.GIT_SHORT_SHA = shortSha
+                    env.IMAGE_TAG = "${shortSha}-${BUILD_NUMBER}"
+                }
                 sh '''
                     echo "=================================================="
                     echo "🚀 Pipeline Build Number: ${BUILD_NUMBER}"
-                    echo "📌 Git Commit: $(git rev-parse --short HEAD)"
+                    echo "📌 Git Commit: ${GIT_SHORT_SHA}"
                     echo "📌 Target Image: ${IMAGE_NAME}:${IMAGE_TAG}"
                     echo "=================================================="
                 '''

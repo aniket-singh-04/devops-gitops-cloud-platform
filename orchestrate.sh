@@ -39,7 +39,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TF_DIR="${SCRIPT_DIR}/devops_tools/terraform"
 ANSIBLE_DIR="${SCRIPT_DIR}/devops_tools/ansible"
-K8S_DIR="${SCRIPT_DIR}/devops_tools/k8s"
+K3S_DIR="${SCRIPT_DIR}/devops_tools/k8s"
 ARGOCD_DIR="${SCRIPT_DIR}/devops_tools/argocd"
 STATE_FILE="${SCRIPT_DIR}/.deploy_state"
 
@@ -48,7 +48,7 @@ CURRENT_PHASE="INIT"
 STATE_TF_APPLIED=false
 STATE_INVENTORY_CREATED=false
 STATE_ANSIBLE_DEPLOYED=false
-STATE_K8S_APPLIED=false
+STATE_K3S_APPLIED=false
 STATE_ARGOCD_APPLIED=false
 STATE_MONITORING_APPLIED=false
 ROLLING_BACK=false
@@ -85,7 +85,7 @@ CURRENT_PHASE="${CURRENT_PHASE}"
 STATE_TF_APPLIED=${STATE_TF_APPLIED}
 STATE_INVENTORY_CREATED=${STATE_INVENTORY_CREATED}
 STATE_ANSIBLE_DEPLOYED=${STATE_ANSIBLE_DEPLOYED}
-STATE_K8S_APPLIED=${STATE_K8S_APPLIED}
+STATE_K3S_APPLIED=${STATE_K3S_APPLIED}
 STATE_ARGOCD_APPLIED=${STATE_ARGOCD_APPLIED}
 STATE_MONITORING_APPLIED=${STATE_MONITORING_APPLIED}
 MASTER_IP="${MASTER_IP:-}"
@@ -172,13 +172,13 @@ EOF
   fi
 
   # Step 3: Delete Kubernetes workloads and application namespace
-  if [ "${STATE_K8S_APPLIED}" = true ] || [ "$mode" = "manual" ]; then
+  if [ "${STATE_K3S_APPLIED}" = true ] || [ "$mode" = "manual" ]; then
     if [ -n "${MASTER_IP:-}" ] && [ -n "${SSH_KEY_FILE:-}" ] && [ -f "${SSH_KEY_FILE}" ]; then
       log_info "[Rollback 3/5] Deleting application workloads & devops-app namespace..."
       ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
         "k3s kubectl delete namespace devops-app --ignore-not-found=true --timeout=30s" 2>/dev/null || true
     fi
-    STATE_K8S_APPLIED=false
+    STATE_K3S_APPLIED=false
     save_state
   fi
 
@@ -372,12 +372,12 @@ EOF
   log_success "ArgoCD installed on K3s cluster!"
 
   # ── STEP 5: Deploy Application Manifests, Secrets & Observability
-  log_phase "K8S_MANIFESTS" "Configuring application namespace, secrets, observability, and GitOps sync"
+  log_phase "K3S_MANIFESTS" "Configuring application namespace, secrets, observability, and GitOps sync"
 
   # Create application namespace
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
     "k3s kubectl create namespace devops-app --dry-run=client -o yaml | k3s kubectl apply -f -"
-  STATE_K8S_APPLIED=true
+  STATE_K3S_APPLIED=true
   save_state
 
   # Apply MongoDB Secret
@@ -394,10 +394,10 @@ EOF
         --from-literal=MONGO_URI='${env_mongo_uri}' \
         --dry-run=client -o yaml | k3s kubectl apply -f -"
   else
-    log_info "Applying template mongodb-secret from ${K8S_DIR}/secret.yaml..."
+    log_info "Applying template mongodb-secret from ${K3S_DIR}/secret.yaml..."
     ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
       "k3s kubectl apply -f -" << EOF
-$(cat "${K8S_DIR}/secret.yaml")
+$(cat "${K3S_DIR}/secret.yaml")
 EOF
   fi
 
@@ -405,13 +405,13 @@ EOF
   log_info "Applying Prometheus, Grafana, and Alertmanager manifests..."
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${SSH_KEY_FILE}" ubuntu@"${MASTER_IP}" \
     "k3s kubectl apply -f -" << EOF
-$(cat "${K8S_DIR}/monitoring/namespace.yaml")
+$(cat "${K3S_DIR}/monitoring/namespace.yaml")
 ---
-$(cat "${K8S_DIR}/monitoring/alertmanager.yaml")
+$(cat "${K3S_DIR}/monitoring/alertmanager.yaml")
 ---
-$(cat "${K8S_DIR}/monitoring/prometheus.yaml")
+$(cat "${K3S_DIR}/monitoring/prometheus.yaml")
 ---
-$(cat "${K8S_DIR}/monitoring/grafana.yaml")
+$(cat "${K3S_DIR}/monitoring/grafana.yaml")
 EOF
   STATE_MONITORING_APPLIED=true
   save_state
@@ -508,19 +508,42 @@ trigger_ci() {
   log_info "Monitor at: http://<JENKINS_HOST>:8080/job/devops-ci-pipeline/"
 }
 
+# ── Helper: Resolve DockerHub Username ────────────────────────────────────────
+resolve_dockerhub_user() {
+  local user="${DOCKERHUB_USER:-}"
+
+  if [ -z "${user}" ] && [ -f "${SCRIPT_DIR}/.env" ]; then
+    user=$(grep -E '^\s*DOCKERHUB_USER(NAME)?\s*=' "${SCRIPT_DIR}/.env" | head -1 | sed -E 's/^\s*DOCKERHUB_USER(NAME)?\s*=\s*"?([^"]*)"?/\2/' || echo "")
+  fi
+
+  if [ -z "${user}" ] && [ -f "${TF_DIR}/terraform.tfvars" ]; then
+    user=$(grep -E '^\s*dockerhub_username\s*=' "${TF_DIR}/terraform.tfvars" | head -1 | sed -E 's/^\s*dockerhub_username\s*=\s*"?([^"]*)"?/\1/' || echo "")
+  fi
+
+  if [ -z "${user}" ] || [ "${user}" = "your-dockerhub-username" ]; then
+    log_error "DOCKERHUB_USER is not set. Export DOCKERHUB_USER or set dockerhub_username in ${TF_DIR}/terraform.tfvars."
+    return 1
+  fi
+
+  echo "${user}"
+}
+
 # ── Trigger CD ────────────────────────────────────────────────────────────────
 trigger_cd() {
   local tag="${1:-latest}"
   log_phase "TRIGGER_CD" "Triggering CD — updating manifest image tag to '${tag}' and pushing"
 
+  local dockerhub_user
+  dockerhub_user=$(resolve_dockerhub_user)
+
   # Update the deployment manifest image tag directly (mirrors what Jenkinsfile.cd does)
-  local manifest="${K8S_DIR}/deployment.yaml"
+  local manifest="${K3S_DIR}/deployment.yaml"
   if [ -f "${manifest}" ]; then
-    sed -i -E "s|image: .*/devops-app:.*|image: aniketkr08/devops-app:${tag}|" "${manifest}"
+    sed -i -E "s|image: .*/devops-app:.*|image: ${dockerhub_user}/devops-app:${tag}|" "${manifest}"
     git add "${manifest}"
     git commit -m "chore(gitops): manually update devops-app image to ${tag} [skip ci]" || true
     git push origin HEAD:main 2>/dev/null || log_warn "Git push failed — ArgoCD will sync when remote is reachable."
-    log_success "Manifest updated to tag '${tag}'. ArgoCD will auto-sync the new image."
+    log_success "Manifest updated to '${dockerhub_user}/devops-app:${tag}'. ArgoCD will auto-sync the new image."
   else
     log_warn "Manifest ${manifest} not found. Skipping."
   fi
@@ -565,7 +588,7 @@ show_status() {
     echo -e "  • Last Recorded Phase:     ${CYAN}${CURRENT_PHASE}${NC}"
     echo -e "  • Terraform Applied:       ${STATE_TF_APPLIED}"
     echo -e "  • Ansible Cluster Setup:   ${STATE_ANSIBLE_DEPLOYED}"
-    echo -e "  • K8s Workloads Applied:   ${STATE_K8S_APPLIED}"
+    echo -e "  • K3s Workloads Applied:   ${STATE_K3S_APPLIED}"
     echo -e "  • Observability Applied:   ${STATE_MONITORING_APPLIED}"
     echo -e "  • ArgoCD Configured:       ${STATE_ARGOCD_APPLIED}"
     echo -e "  • Master Node IP:          ${MASTER_IP:-N/A}"

@@ -30,9 +30,9 @@ spec:
     spec:
       containers:
         - name: devops-app
-          # Image is updated by Jenkins CD pipeline (Jenkinsfile.cd) on every CI build
-          # Default value uses the actual DockerHub username; Jenkins sed-updates the tag
-          image: aniketkr08/devops-app:latest
+          # Image is updated by Jenkins CD pipeline (Jenkinsfile.cd) or `make trigger-cd`
+          # Uses ${DOCKERHUB_USER} from env (substituted on apply or replaced by CD)
+          image: ${DOCKERHUB_USER}/devops-app:latest
           ports:
             - containerPort: 4444
               protocol: TCP

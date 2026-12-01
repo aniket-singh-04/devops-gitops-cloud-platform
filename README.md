@@ -261,8 +261,12 @@ k3s kubectl rollout status deployment/devops-app -n devops-app
 
 * **Application (`devops-app`)**:
   ```bash
+  # local tunneling
   ssh -i ~/.ssh/devops-key.pem -L 4444:localhost:4444 ubuntu@<MASTER_IP> \
     "k3s kubectl port-forward svc/devops-app-svc -n devops-app 4444:80"
+
+  ssh -i ~/.ssh/devops-key.pen ubuntu@<Master_ip> sudo k3s kubectl port-forward --address 0.0.0.0 svc/devops-app-svc 4444:80 -n devops-app
+    
   ```
   Open `http://localhost:4444/health`
 

@@ -27,7 +27,7 @@ SERVICE        ?= app
 	push \
 	tf-init tf-plan tf-apply tf-output tf-destroy \
 	ansible-ping ansible-deploy \
-	k8s-apply k8s-status k8s-delete \
+	k3s-apply k3s-status k3s-delete \
 	monitoring-apply monitoring-status monitoring-port-forward \
 	argocd-apply argocd-status
 
@@ -56,7 +56,7 @@ redeploy: ## One-command redeploy: commit, push, and trigger Jenkins CI/CD
 trigger-ci: ## Git push to trigger Jenkins CI via SCM poll/webhook (PUSH=true to commit first)
 	@if [ "$(PUSH)" = "true" ]; then ./orchestrate.sh trigger-ci --push; else ./orchestrate.sh trigger-ci; fi
 
-trigger-cd: ## Update k8s manifest image tag and push to Git (ArgoCD auto-syncs). Usage: make trigger-cd TAG=42
+trigger-cd: ## Update k3s manifest image tag and push to Git (ArgoCD auto-syncs). Usage: make trigger-cd TAG=42
 	@./orchestrate.sh trigger-cd $(TAG)
 
 rollback: ## Smoothly teardown all cloud & cluster resources fault-free
@@ -143,12 +143,18 @@ ansible-deploy: ## Run Ansible playbook to harden nodes and install K3s
 # ☸️ Kubernetes (K3s Manifests)
 # ──────────────────────────────────────────────────────────────
 k8s-apply: ## Apply all Kubernetes application manifests
-	kubectl apply -f $(K8S_DIR)/
+	@if [ -z "$(DOCKERHUB_USER)" ]; then \
+		echo "❌ ERROR: DOCKERHUB_USER is not set. Export DOCKERHUB_USER or set dockerhub_username in $(TF_DIR)/terraform.tfvars."; \
+		exit 1; \
+	fi
+	kubectl apply -f $(K8S_DIR)/namespace.yaml
+	sed "s|\$${DOCKERHUB_USER}|$(DOCKERHUB_USER)|g" $(K8S_DIR)/deployment.yaml | kubectl apply -f -
+	kubectl apply -f $(K8S_DIR)/service.yaml -f $(K8S_DIR)/secret.yaml -f $(K8S_DIR)/ingress.yaml -f $(K8S_DIR)/hpa.yaml
 
-k8s-status: ## Check status of application pods, services, ingress, and HPA
+k3s-status: ## Check status of application pods, services, ingress, and HPA
 	kubectl get all,ingress,hpa -n devops-app
 
-k8s-delete: ## Delete application workloads from cluster
+k3s-delete: ## Delete application workloads from cluster
 	kubectl delete -f $(K8S_DIR)/
 
 # ──────────────────────────────────────────────────────────────
