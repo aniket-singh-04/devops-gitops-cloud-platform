@@ -516,7 +516,7 @@ trigger_cd() {
   # Update the deployment manifest image tag directly (mirrors what Jenkinsfile.cd does)
   local manifest="${K8S_DIR}/deployment.yaml"
   if [ -f "${manifest}" ]; then
-    sed -i -E "s|image: .*/devops-app:.*|image: aniket04/devops-app:${tag}|" "${manifest}"
+    sed -i -E "s|image: .*/devops-app:.*|image: aniketkr08/devops-app:${tag}|" "${manifest}"
     git add "${manifest}"
     git commit -m "chore(gitops): manually update devops-app image to ${tag} [skip ci]" || true
     git push origin HEAD:main 2>/dev/null || log_warn "Git push failed — ArgoCD will sync when remote is reachable."
