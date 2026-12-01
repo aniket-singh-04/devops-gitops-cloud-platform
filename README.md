@@ -57,7 +57,7 @@ graph TD
     JCI -->|1. Dependency Scan| OWASP
     OWASP -->|2. Quality Gate| Sonar
     Sonar -->|3. Filesystem Scan| TrivyFS
-    TrivyFS -->|4. Daemonless Build| DBuild
+    TrivyFS -->|4. Docker Build| DBuild
     DBuild -->|5. Image Scan| TrivyImg
     TrivyImg -->|6. Push Tagged Image| DReg
 
@@ -95,7 +95,7 @@ graph TD
     │ ──► 1. OWASP Dependency-Check (CVE Analysis)
     │ ──► 2. SonarQube SAST & Quality Gate
     │ ──► 3. Trivy Filesystem & Secrets Scan
-    │ ──► 4. Buildah Rootless Docker Build & /health Verification
+    │ ──► 4. Docker Build & /health Verification
     │ ──► 5. Trivy Container Image Scan
     │ ──► 6. Push Image to DockerHub (tag: ${BUILD_NUMBER} & latest)
     │
@@ -125,7 +125,7 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | **Infrastructure as Code** | **Terraform** | AWS VPC, Subnets, Internet Gateways, Security Groups, and EC2 nodes | `devops_tools/terraform/` |
 | **Configuration Management** | **Ansible** | OS hardening, dynamic inventory, multi-node K3s setup, and monitoring deploy | `devops_tools/ansible/` |
-| **Container Engine** | **Docker & Buildah** | Local service composition and daemonless container builds | `Dockerfile`, `docker-compose.yml` |
+| **Container Engine** | **Docker** | Container builds and local service composition | `Dockerfile`, `docker-compose.yml` |
 | **Continuous Integration** | **Jenkins** | Automated CI pipeline with JCasC init scripts (`init.groovy.d/`) | `devops_tools/jenkins/Jenkinsfile.ci` |
 | **Code Quality & SAST** | **SonarQube** | Static code analysis, security hotspots, and quality gates | `sonar-project.properties` |
 | **Dependency Scanning** | **OWASP Dependency-Check**| Scans application dependencies for known CVEs | Integrated in CI pipeline |
@@ -200,77 +200,78 @@ node index.js
 
 ## 🚀 Step-by-Step Run Guide
 
-### Step 1: Build & Push the Application Image
+### Option A: Run Locally (Quick Start)
 
-Before triggering the deployment, build and push your microservice image to DockerHub.
+1. **With Docker Compose:**
+   ```bash
+   make up-build    # Build image and start container on port 4444
+   make test-api    # Verify GET / and GET /health
+   make down        # Stop and remove container
+   ```
 
-**Using Buildah (Daemonless & Rootless):**
-```bash
-# 1. Login to DockerHub
-buildah login -u <your-dockerhub-username> docker.io
+2. **With Node.js directly:**
+   ```bash
+   npm install
+   npm run dev      # Starts with --watch on http://localhost:4444
+   ```
 
-# 2. Build the image
-make buildah-build
+---
 
-# 3. Push to DockerHub
-make buildah-push
-```
+### Option B: Full Cloud Deployment (AWS + K3s + ArgoCD)
 
-*Alternatively, using standard Docker:*
+#### Step 1: Build & Push the Docker Image
+
+Before deploying to the cluster, build and push the application image to DockerHub:
+
 ```bash
 docker login
 make build
-make push
+make push DOCKERHUB_USER=<your-dockerhub-username>
 ```
+*(You can omit `DOCKERHUB_USER=...` if `dockerhub_username` is already set in `devops_tools/terraform/terraform.tfvars`.)*
 
-### Step 2: One-Command Deployment
+#### Step 2: One-Command Deployment
 
-Run the complete deployment workflow:
+Run the automated deployment workflow:
 ```bash
 make deploy
 ```
 This executes [orchestrate.sh](file:///home/ashish/Original/Drive%20(B)/DevOps/04_Docker/deployment/codes/orchestrate.sh) and automatically:
 1. Provisions AWS VPC, Subnets, and EC2 instances via **Terraform**.
 2. Dynamically generates the **Ansible** inventory and waits for SSH availability.
-3. Hardens nodes and installs **K3s Kubernetes** cluster (Master & Worker).
+3. Hardens nodes and installs the **K3s Kubernetes** cluster (Master & Worker).
 4. Deploys the **Prometheus**, **Grafana**, and **Alertmanager** observability stack.
-5. Installs **ArgoCD** (using Server-Side Apply) and applies GitOps project & application manifests.
+5. Installs **ArgoCD** and applies GitOps project & application manifests.
 
-### Step 3: Inject MongoDB Secret (Required to avoid CrashLoopBackOff)
+#### Step 3: Inject MongoDB Secret *(Optional)*
 
-> **Important:** The default `secret.yaml` ships with an empty `MONGO_URI`. You must inject your real Atlas URI directly on the cluster. This prevents placeholder values from crashing the pods.
+The default `secret.yaml` ships with an empty `MONGO_URI`. The app still starts and passes `/health` without it, but to connect MongoDB Atlas, run this on the K3s master node:
 
 ```bash
-# Run this on the K3s master node (SSH in first if remote)
-kubectl create secret generic mongodb-secret \
+k3s kubectl create secret generic mongodb-secret \
   -n devops-app \
-  --from-literal=MONGO_URI='mongodb+srv://user:pass@cluster0.mongodb.net/devops_db?retryWrites=true&w=majority' \
+  --from-literal=MONGO_URI='mongodb+srv://<user>:<pass>@cluster0.mongodb.net/devops_db?retryWrites=true&w=majority' \
   --dry-run=client -o yaml | k3s kubectl apply -f -
 
-# Restart the deployment to pick up the new secret
 k3s kubectl rollout restart deployment/devops-app -n devops-app
 k3s kubectl rollout status deployment/devops-app -n devops-app
 ```
 
-> If you have no MongoDB yet, the app will still start — it skips the DB connection safely (no crash).
+#### Step 4: Access the App & Dashboards
 
-### Step 4: Accessing Dashboards & Portals
-
-* **ArgoCD UI**:
+* **Application (`devops-app`)**:
   ```bash
-  # On your LOCAL machine — creates an SSH tunnel to ArgoCD
-  ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> \
-    "k3s kubectl port-forward svc/argocd-server -n argocd 443:443"
-  ```
-  Open `https://localhost:8080` (Username: `admin`, Password shown at end of `make deploy`).
-
-* **Application (devops-app)**:
-  ```bash
-  # Port-forward the app service (note: service name is devops-app-svc)
   ssh -i ~/.ssh/devops-key.pem -L 4444:localhost:4444 ubuntu@<MASTER_IP> \
     "k3s kubectl port-forward svc/devops-app-svc -n devops-app 4444:80"
   ```
   Open `http://localhost:4444/health`
+
+* **ArgoCD UI**:
+  ```bash
+  ssh -i ~/.ssh/devops-key.pem -L 8080:localhost:443 ubuntu@<MASTER_IP> \
+    "k3s kubectl port-forward svc/argocd-server -n argocd 443:443"
+  ```
+  Open `https://localhost:8080` (Username: `admin`, password printed at the end of `make deploy`).
 
 * **Grafana & Prometheus**:
   ```bash
@@ -292,8 +293,6 @@ make redeploy               # Fast redeploy: commits changes, pushes to Git, and
 make redeploy MSG="new fix" # Redeploy with custom git commit message
 
 # ───────────────── 🐳 Build & Push Images ─────────────────────
-make buildah-build          # Build application image with Buildah
-make buildah-push           # Push application image with Buildah
 make build                  # Build image with Docker
 make push                   # Push image with Docker
 

@@ -46,7 +46,6 @@ This project follows enterprise-grade DevSecOps best practices across all 7 laye
 - **Multi-Stage Builds**: [Dockerfile](file:///home/ashish/Original/Drive%20(B)/DevOps/04_Docker/deployment/codes/Dockerfile) uses multi-stage builds (`deps` ➜ `build` ➜ `runner`) to keep the production runtime image minimal and eliminate compiler/build tooling.
 - **Non-Root Execution**: Containers run explicitly as the unprivileged `node` user (`USER node`), mitigating container breakout risks.
 - **Minimal Attack Surface**: Uses `node:26-alpine` to reduce OS-level CVE footprint.
-- **Rootless Image Builds**: CI utilizes **Buildah** in unprivileged/rootless isolation, avoiding exposure of the Docker daemon socket (`/var/run/docker.sock`).
 - **Automated CVE Scanning**: **Trivy** scans every image for `HIGH` and `CRITICAL` vulnerabilities in the Jenkins pipeline prior to DockerHub registry push.
 
 ### 3. Secrets & Credential Management

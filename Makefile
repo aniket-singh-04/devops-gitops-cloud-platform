@@ -24,7 +24,7 @@ SERVICE        ?= app
 
 .PHONY: help deploy redeploy trigger-ci trigger-cd rollback deploy-status deploy-plan \
 	build up up-build down restart logs ps status clean shell exec test-api health scan \
-	push buildah-build buildah-push \
+	push \
 	tf-init tf-plan tf-apply tf-output tf-destroy \
 	ansible-ping ansible-deploy \
 	k8s-apply k8s-status k8s-delete \
@@ -176,7 +176,7 @@ argocd-status: ## View ArgoCD application sync and health status
 	kubectl get applications -n argocd
 
 # ──────────────────────────────────────────────────────────────
-# 🚀 Image Build & Push (Docker & Buildah)
+# 🚀 Image Build & Push (Docker)
 # ──────────────────────────────────────────────────────────────
 push: ## Push application Docker image to DockerHub (e.g. make push DOCKERHUB_USER=<username>)
 	@if [ "$(IMAGE_NAME)" = "$(IMAGE_BASE)" ]; then \
@@ -190,17 +190,3 @@ push: ## Push application Docker image to DockerHub (e.g. make push DOCKERHUB_US
 	@docker tag $(IMAGE_BASE):latest $(IMAGE_NAME):latest 2>/dev/null || true
 	docker push $(IMAGE_NAME):$(IMAGE_TAG)
 	docker push $(IMAGE_NAME):latest
-
-buildah-build: ## Build application image directly with Buildah
-	buildah --storage-driver=vfs build -t $(IMAGE_NAME):$(IMAGE_TAG) -t $(IMAGE_NAME):latest .
-
-buildah-push: ## Push application image directly with Buildah to DockerHub
-	@if [ "$(IMAGE_NAME)" = "$(IMAGE_BASE)" ]; then \
-		echo "❌ ERROR: Cannot push to root DockerHub library."; \
-		echo "👉 Please specify your DockerHub username:"; \
-		echo "   make buildah-push DOCKERHUB_USER=<your-dockerhub-username>"; \
-		echo "   (or set dockerhub_username in devops_tools/terraform/terraform.tfvars)"; \
-		exit 1; \
-	fi
-	buildah --storage-driver=vfs push $(IMAGE_NAME):$(IMAGE_TAG) docker://$(IMAGE_NAME):$(IMAGE_TAG)
-	buildah --storage-driver=vfs push $(IMAGE_NAME):latest docker://$(IMAGE_NAME):latest

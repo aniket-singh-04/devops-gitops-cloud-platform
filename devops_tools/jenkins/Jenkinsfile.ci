@@ -31,7 +31,6 @@ pipeline {
         DOCKERHUB_USER  = "${DOCKERHUB_CREDS_USR}"
         IMAGE_NAME      = "${DOCKERHUB_CREDS_USR}/devops-app"
         IMAGE_TAG       = "${BUILD_NUMBER}"
-        STORAGE_DRIVER  = 'vfs'
         SONAR_HOST_URL  = "${env.SONARQUBE_URL ?: 'http://localhost:9000'}"
     }
 
@@ -125,14 +124,10 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh """
-                    echo "=== Building Container Image via Buildah ==="
-                    buildah --storage-driver=\${STORAGE_DRIVER} build \\
-                        --isolation=chroot \\
-                        -t \${IMAGE_NAME}:\${IMAGE_TAG} \\
-                        -t \${IMAGE_NAME}:latest \\
-                        .
+                    echo "=== Building Docker Image ==="
+                    docker build -t \${IMAGE_NAME}:\${IMAGE_TAG} -t \${IMAGE_NAME}:latest .
                     echo "=== Local Images ==="
-                    buildah --storage-driver=\${STORAGE_DRIVER} images
+                    docker images \${IMAGE_NAME}
                 """
             }
         }
@@ -143,10 +138,7 @@ pipeline {
                 sh '''
                     set -eu
                     echo "=== Verifying built image starts and responds to /health ==="
-                    ctr=$(buildah --storage-driver=${STORAGE_DRIVER} from localhost/${IMAGE_NAME}:${IMAGE_TAG})
-                    trap 'buildah --storage-driver=${STORAGE_DRIVER} rm "$ctr" >/dev/null' EXIT
-
-                    out=$(buildah --storage-driver=${STORAGE_DRIVER} run --isolation=chroot --network host "$ctr" -- \
+                    out=$(docker run --rm ${IMAGE_NAME}:${IMAGE_TAG} \
                           sh -c 'PORT=4444 node index.js & pid=$!; sleep 3; wget -qO- http://127.0.0.1:4444/health; kill $pid')
 
                     echo "$out"
@@ -167,7 +159,7 @@ pipeline {
                             --exit-code 0 \\
                             --no-progress \\
                             --format table \\
-                            localhost/\${IMAGE_NAME}:\${IMAGE_TAG} || true
+                            \${IMAGE_NAME}:\${IMAGE_TAG} || true
                     fi
                     echo "✅ Trivy image scan completed."
                 """
@@ -179,20 +171,13 @@ pipeline {
             steps {
                 sh """
                     echo "=== Authenticating with DockerHub Registry ==="
-                    buildah --storage-driver=\${STORAGE_DRIVER} login \\
-                        -u \${DOCKERHUB_CREDS_USR} \\
-                        -p \${DOCKERHUB_CREDS_PSW} \\
-                        docker.io
+                    echo "\${DOCKERHUB_CREDS_PSW}" | docker login -u "\${DOCKERHUB_CREDS_USR}" --password-stdin
 
                     echo "=== Pushing Image: \${IMAGE_NAME}:\${IMAGE_TAG} ==="
-                    buildah --storage-driver=\${STORAGE_DRIVER} push \\
-                        localhost/\${IMAGE_NAME}:\${IMAGE_TAG} \\
-                        docker://\${IMAGE_NAME}:\${IMAGE_TAG}
+                    docker push \${IMAGE_NAME}:\${IMAGE_TAG}
 
                     echo "=== Pushing Image: \${IMAGE_NAME}:latest ==="
-                    buildah --storage-driver=\${STORAGE_DRIVER} push \\
-                        localhost/\${IMAGE_NAME}:latest \\
-                        docker://\${IMAGE_NAME}:latest
+                    docker push \${IMAGE_NAME}:latest
 
                     echo "✅ Successfully pushed images to DockerHub!"
                 """
@@ -242,7 +227,6 @@ pipeline {
             """
         }
         always {
-            sh 'buildah --storage-driver=${STORAGE_DRIVER} rm --all 2>/dev/null || true'
             cleanWs()
         }
     }
